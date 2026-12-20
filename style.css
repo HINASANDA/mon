@@ -4,3 +4,7 @@ html{height:100%;overflow:hidden;overscroll-behavior:none}body{height:100vh;heig
 @media(max-width:900px){.controls{height:min(46vh,290px);height:min(46dvh,290px)}}
 /* iOS selection/callout must not interrupt wall dragging. Keep text fields editable. */
 body,header,.board,.controls,canvas{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}canvas{-webkit-user-drag:none}.wall-actions{display:flex;gap:6px;margin:6px 0}.wall-actions button{flex:1;font-size:11px;min-height:32px}
+/* Keep Safari's long-press handling off the bitmap itself. */
+html,body,body *{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}input,textarea,[contenteditable=true]{-webkit-user-select:text!important;user-select:text!important}#canvas{pointer-events:none!important;touch-action:none}.interaction{position:absolute;inset:0;z-index:2;touch-action:none;background:rgba(0,0,0,.001);-webkit-user-drag:none;-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}.stage-hint{z-index:3;pointer-events:none}@media(max-width:900px){.controls{height:min(44vh,246px);height:min(44dvh,246px)}}
+
+input,textarea,[contenteditable=true]{-webkit-touch-callout:default!important}

@@ -1,5 +1,5 @@
-import {direction,trace,twinDirection,vertices,parts,inside} from './geometry.js?v=0.3.0';
-const $=id=>document.getElementById(id),canvas=$('canvas');
+import {direction,trace,twinDirection,vertices,parts,inside} from './geometry.js?v=0.3.1';
+const $=id=>document.getElementById(id),canvas=$('canvas'),surface=$('interaction');
 let ctx=canvas.getContext('2d');
 let state={w:600,h:1000,arena:{x:30,y:150,w:540,h:600},blocks:[],enemies:[],origins:[null,null],angle:45,reflections:6,twin:false,source:0,band:true,dark:true,reverse:true,walls:true,fingerOffset:true,lineColor:'#111111',image:null};
 let image=null,tool='origin',kind='block',operation='edit',originIndex=0,selected=-1,gesture=null,history=[],fit={scale:1,x:0,y:0},editing=true,viewMode='board';
@@ -14,7 +14,7 @@ function wallPresetFor(w,h){
 function saveWallPreset(){const r=state.arena;try{localStorage.setItem(WALL_PRESET_KEY,JSON.stringify({version:1,aspect:state.w/state.h,arena:{x:r.x/state.w,y:r.y/state.h,w:r.w/state.w,h:r.h/state.h}}));return true;}catch{return false;}}
 function cameraRect(){
  if(!image||viewMode==='all')return {x:0,y:0,w:state.w,h:state.h};
- const a=state.arena,pad=Math.max(a.w*.045,12),x=Math.max(0,a.x-pad),y=Math.max(0,a.y-pad);
+ const a=state.arena,base=Math.max(.001,Math.min(canvas.clientWidth/a.w,canvas.clientHeight/a.h)),pad=(tool==='wall'?18:4)/base,x=Math.max(0,a.x-pad),y=Math.max(0,a.y-pad);
  return {x,y,w:Math.min(state.w,a.x+a.w+pad)-x,h:Math.min(state.h,a.y+a.h+pad)-y};
 }
 function say(s){$('status').textContent=s;}
@@ -33,12 +33,12 @@ function refresh(){
  $('fingerOffset').textContent='指補正 '+(state.fingerOffset?'ON':'OFF');$('fingerOffset').classList.toggle('on',!!state.fingerOffset);
  $('originHelp').textContent=state.fingerOffset?'タッチは指より球1個分上を発射点に':'タップ・ドラッグで発射点を配置';
  $('stageHint').textContent=!image?'● 画像を選んでスタート':!editing?'● 全体表示 · 編集で調整を再開':tool==='origin'?'● '+(state.fingerOffset?'タッチは指より球1個分上に配置':'発射点をタップ・ドラッグで配置'):tool==='angle'?'● タップした方向へ発射':tool==='wall'?'● 四隅で壁の範囲を調整':'● '+(kind==='block'?'ブロック':'敵')+(operation==='delete'?'をタップして削除':'を配置・移動・四隅で調整');
- $('fitView').textContent=!editing?'編集に戻る':viewMode==='board'?'画像全体':'盤面拡大';
+ $('fitView').textContent=!editing?'編集に戻る':viewMode==='board'?'画像全体':'盤面のみ';
  $('angle').value=Math.round(state.angle*100);$('angleValue').textContent=state.angle.toFixed(2)+'°';$('reflections').value=state.reflections;
  for(const [id,key,on,off] of [['band','band','幅 ON','幅 OFF'],['reverse','reverse','逆線 ON','逆線 OFF'],['walls','walls','壁線 ON','壁線 OFF']]){$(id).textContent=state[key]?on:off;$(id).classList.toggle('on',state[key]&&id!=='color');}
  $('color').value=state.lineColor||(state.dark?'#111111':'#ffffff');
  $('source').replaceChildren();for(let n=0;n<=state.reflections;n++){const o=document.createElement('option');o.value=n;o.textContent=n===0?'①の発射〜1反射':`①の${n}〜${n+1}反射`;$('source').append(o);}$('source').value=state.source;
- $('undo').disabled=!history.length;$('empty').hidden=!!image||!!state.image;
+ $('undo').disabled=!history.length;$('empty').hidden=!!image||!!state.image;surface.hidden=!image;
  document.body.classList.toggle('readonly',!editing);$('editToggle').hidden=editing;
 }
 const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
@@ -55,7 +55,7 @@ function cancel(){if(gesture){gesture=null;draw();}}
 function previewState(){if(!gesture?.preview)return state;let s={...state};if(tool==='wall')s.arena=gesture.preview;else if(tool==='obstacles'){let list=[...items()],r=gesture.preview,obj=kind==='block'?r:{x:r.x+r.w/2,y:r.y+r.h/2,r:r.w/2};if(gesture.index<0)list.push(obj);else list[gesture.index]=obj;s[kind==='block'?'blocks':'enemies']=list;}return s;}
 function start(e){
  if(!editing||(!image&&!state.image)||gesture)return;e.preventDefault();let p=getPoint(e);if(p.x<0||p.y<0||p.x>state.w||p.y>state.h)return;
- canvas.setPointerCapture(e.pointerId);gesture={id:e.pointerId,start:p,last:p,initial:copy(state),pointerType:e.pointerType,changed:false};
+ surface.setPointerCapture(e.pointerId);gesture={id:e.pointerId,start:p,last:p,initial:copy(state),pointerType:e.pointerType,changed:false};
  if(tool==='origin'||tool==='angle'){push();gesture.undoAdded=true;updateAim(p);return;}
  if(tool==='wall'){gesture.index=0;gesture.rect={...state.arena};gesture.corner=hitHandle(p,state.arena);if(gesture.corner<0){gesture.index=-1;gesture.start=point(clamp(p.x,0,state.w),clamp(p.y,0,state.h));}return;}
  let list=items();gesture.corner=selected>=0&&operation==='edit'?hitHandle(p,boxOf(list[selected])):-1;
@@ -81,9 +81,25 @@ function end(e){
  else if(g.preview&&g.preview.w>=8&&g.preview.h>=8){push();if(tool==='wall')state.arena=g.preview;else{const r=g.preview,obj=kind==='block'?r:{x:r.x+r.w/2,y:r.y+r.h/2,r:r.w/2};if(g.index<0){items().push(obj);selected=items().length-1;}else items()[g.index]=obj;}say('配置を更新しました');}
  gesture=null;refresh();draw();
 }
-canvas.addEventListener('contextmenu',e=>e.preventDefault());canvas.addEventListener('selectstart',e=>e.preventDefault());canvas.addEventListener('dragstart',e=>e.preventDefault());
- canvas.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
- canvas.addEventListener('pointerdown',start);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',e=>{if(gesture?.id===e.pointerId){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});canvas.addEventListener('lostpointercapture',()=>{if(gesture){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});
+// Safari may recognize text inside a canvas despite CSS user-select rules.
+// A separate interaction surface owns touches; the image canvas never receives them.
+const textEntry=node=>node instanceof Element&&!!node.closest('input,textarea,[contenteditable="true"]');
+let boardSelectionBlocked=false;
+document.addEventListener('focusin',e=>{if(textEntry(e.target))boardSelectionBlocked=false;},true);
+surface.addEventListener('pointerdown',()=>{boardSelectionBlocked=true;window.getSelection()?.removeAllRanges();},{capture:true});
+const inBoard=node=>node instanceof Element&&!!node.closest('.board');
+for(const name of ['contextmenu','selectstart','dragstart'])document.addEventListener(name,e=>{
+ if(!textEntry(e.target)&&(name==='selectstart'||inBoard(e.target)))e.preventDefault();
+},true);
+for(const name of ['touchstart','touchmove','touchend'])document.addEventListener(name,e=>{
+ if(inBoard(e.target)&&!textEntry(e.target)&&!e.target.closest('#empty')){boardSelectionBlocked=true;if(e.cancelable)e.preventDefault();}
+},{capture:true,passive:false});
+document.addEventListener('selectionchange',()=>{
+ if(boardSelectionBlocked||!textEntry(document.activeElement)){const selection=window.getSelection();if(selection?.rangeCount)selection.removeAllRanges();}
+});
+surface.addEventListener('contextmenu',e=>e.preventDefault());surface.addEventListener('selectstart',e=>e.preventDefault());surface.addEventListener('dragstart',e=>e.preventDefault());
+ surface.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
+ surface.addEventListener('pointerdown',start);surface.addEventListener('pointermove',move);surface.addEventListener('pointerup',end);surface.addEventListener('pointercancel',e=>{if(gesture?.id===e.pointerId){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});surface.addEventListener('lostpointercapture',()=>{if(gesture){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});
 function path(points){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));}
 function handles(r,color='#fff'){ctx.strokeStyle=color;ctx.lineWidth=1/fit.scale;ctx.setLineDash([3/fit.scale,3/fit.scale]);ctx.strokeRect(r.x,r.y,r.w,r.h);ctx.setLineDash([]);for(const p of corners(r)){ctx.fillStyle=color;ctx.fillRect(p.x-5/fit.scale,p.y-5/fit.scale,10/fit.scale,10/fit.scale);}}
 function draw(options={}){
@@ -97,7 +113,7 @@ function draw(options={}){
  if(exporting){fit={scale:previousFit.scale,x:0,y:0};}
  else{const view=cameraRect();fit.scale=Math.min(b.width/view.w,b.height/view.h);fit.x=(b.width-view.w*fit.scale)/2-view.x*fit.scale;fit.y=(b.height-view.h*fit.scale)/2-view.y*fit.scale;}
  ctx.translate(fit.x,fit.y);ctx.scale(exporting?1:fit.scale,exporting?1:fit.scale);ctx.save();ctx.beginPath();ctx.rect(0,0,state.w,state.h);ctx.clip();
- if(image)ctx.drawImage(image,0,0,state.w,state.h);else{ctx.fillStyle='#111e2b';ctx.fillRect(0,0,state.w,state.h);}const s=exporting?state:previewState(),a=s.arena;
+ if(image){ctx.save();if(!exporting&&viewMode==='board'){const crop=cameraRect();ctx.beginPath();ctx.rect(crop.x,crop.y,crop.w,crop.h);ctx.clip();}ctx.drawImage(image,0,0,state.w,state.h);ctx.restore();}else{ctx.fillStyle='#111e2b';ctx.fillRect(0,0,state.w,state.h);}const s=exporting?state:previewState(),a=s.arena;
  const radius=s.w*105.1/1206/2,primary=s.origins[0]?trace(s.origins[0],direction(s.angle),a,s.blocks,s.enemies,radius,s.reflections):[];
  const td=twinDirection(primary,s.angle,s.source),secondary=s.twin&&s.origins[1]&&td?trace(s.origins[1],td,a,s.blocks,s.enemies,radius,s.reflections):[];
  if(!exporting){
