@@ -1,9 +1,22 @@
-import {direction,trace,twinDirection,vertices,parts,inside} from './geometry.js?v=0.2.1';
+import {direction,trace,twinDirection,vertices,parts,inside} from './geometry.js?v=0.3.0';
 const $=id=>document.getElementById(id),canvas=$('canvas');
 let ctx=canvas.getContext('2d');
 let state={w:600,h:1000,arena:{x:30,y:150,w:540,h:600},blocks:[],enemies:[],origins:[null,null],angle:45,reflections:6,twin:false,source:0,band:true,dark:true,reverse:true,walls:true,fingerOffset:true,lineColor:'#111111',image:null};
-let image=null,tool='origin',kind='block',operation='edit',originIndex=0,selected=-1,gesture=null,history=[],fit={scale:1,x:0,y:0},editing=true;
+let image=null,tool='origin',kind='block',operation='edit',originIndex=0,selected=-1,gesture=null,history=[],fit={scale:1,x:0,y:0},editing=true,viewMode='board';
 const copy=x=>JSON.parse(JSON.stringify(x));
+const WALL_PRESET_KEY='monst-guide-wall-preset-v1';
+function wallPresetFor(w,h){
+ try{const p=JSON.parse(localStorage.getItem(WALL_PRESET_KEY)||'null'),r=p?.arena;
+  if(p?.version!==1||typeof p.aspect!=='number'||!Number.isFinite(p.aspect)||Math.abs((w/h)/p.aspect-1)>.05||!r||!['x','y','w','h'].every(k=>typeof r[k]==='number'&&Number.isFinite(r[k]))||r.x<0||r.y<0||r.w<=0||r.h<=0||r.x+r.w>1.000001||r.y+r.h>1.000001)return null;
+  return {x:r.x*w,y:r.y*h,w:r.w*w,h:r.h*h};
+ }catch{return null;}
+}
+function saveWallPreset(){const r=state.arena;try{localStorage.setItem(WALL_PRESET_KEY,JSON.stringify({version:1,aspect:state.w/state.h,arena:{x:r.x/state.w,y:r.y/state.h,w:r.w/state.w,h:r.h/state.h}}));return true;}catch{return false;}}
+function cameraRect(){
+ if(!image||viewMode==='all')return {x:0,y:0,w:state.w,h:state.h};
+ const a=state.arena,pad=Math.max(a.w*.045,12),x=Math.max(0,a.x-pad),y=Math.max(0,a.y-pad);
+ return {x,y,w:Math.min(state.w,a.x+a.w+pad)-x,h:Math.min(state.h,a.y+a.h+pad)-y};
+}
 function say(s){$('status').textContent=s;}
 function push(){history.push(copy(state));if(history.length>40)history.shift();$('undo').disabled=false;}
 function switchTool(next){cancel();tool=next;selected=-1;refresh();draw();}
@@ -20,7 +33,7 @@ function refresh(){
  $('fingerOffset').textContent='指補正 '+(state.fingerOffset?'ON':'OFF');$('fingerOffset').classList.toggle('on',!!state.fingerOffset);
  $('originHelp').textContent=state.fingerOffset?'タッチは指より球1個分上を発射点に':'タップ・ドラッグで発射点を配置';
  $('stageHint').textContent=!image?'● 画像を選んでスタート':!editing?'● 全体表示 · 編集で調整を再開':tool==='origin'?'● '+(state.fingerOffset?'タッチは指より球1個分上に配置':'発射点をタップ・ドラッグで配置'):tool==='angle'?'● タップした方向へ発射':tool==='wall'?'● 四隅で壁の範囲を調整':'● '+(kind==='block'?'ブロック':'敵')+(operation==='delete'?'をタップして削除':'を配置・移動・四隅で調整');
- $('fitView').textContent=editing?'全体表示':'編集に戻る';
+ $('fitView').textContent=!editing?'編集に戻る':viewMode==='board'?'画像全体':'盤面拡大';
  $('angle').value=Math.round(state.angle*100);$('angleValue').textContent=state.angle.toFixed(2)+'°';$('reflections').value=state.reflections;
  for(const [id,key,on,off] of [['band','band','幅 ON','幅 OFF'],['reverse','reverse','逆線 ON','逆線 OFF'],['walls','walls','壁線 ON','壁線 OFF']]){$(id).textContent=state[key]?on:off;$(id).classList.toggle('on',state[key]&&id!=='color');}
  $('color').value=state.lineColor||(state.dark?'#111111':'#ffffff');
@@ -68,7 +81,9 @@ function end(e){
  else if(g.preview&&g.preview.w>=8&&g.preview.h>=8){push();if(tool==='wall')state.arena=g.preview;else{const r=g.preview,obj=kind==='block'?r:{x:r.x+r.w/2,y:r.y+r.h/2,r:r.w/2};if(g.index<0){items().push(obj);selected=items().length-1;}else items()[g.index]=obj;}say('配置を更新しました');}
  gesture=null;refresh();draw();
 }
-canvas.addEventListener('pointerdown',start);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',e=>{if(gesture?.id===e.pointerId){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});canvas.addEventListener('lostpointercapture',()=>{if(gesture){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());canvas.addEventListener('selectstart',e=>e.preventDefault());canvas.addEventListener('dragstart',e=>e.preventDefault());
+ canvas.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
+ canvas.addEventListener('pointerdown',start);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',e=>{if(gesture?.id===e.pointerId){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});canvas.addEventListener('lostpointercapture',()=>{if(gesture){if(gesture.undoAdded){state=gesture.initial;history.pop();}gesture=null;refresh();draw();}});
 function path(points){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));}
 function handles(r,color='#fff'){ctx.strokeStyle=color;ctx.lineWidth=1/fit.scale;ctx.setLineDash([3/fit.scale,3/fit.scale]);ctx.strokeRect(r.x,r.y,r.w,r.h);ctx.setLineDash([]);for(const p of corners(r)){ctx.fillStyle=color;ctx.fillRect(p.x-5/fit.scale,p.y-5/fit.scale,10/fit.scale,10/fit.scale);}}
 function draw(options={}){
@@ -80,7 +95,7 @@ function draw(options={}){
  if(target.width!==Math.round(b.width*dpr)||target.height!==Math.round(b.height*dpr)){target.width=Math.round(b.width*dpr);target.height=Math.round(b.height*dpr);}
  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,b.width,b.height);
  if(exporting){fit={scale:previousFit.scale,x:0,y:0};}
- else{fit.scale=Math.min(b.width/state.w,b.height/state.h);fit.x=(b.width-state.w*fit.scale)/2;fit.y=(b.height-state.h*fit.scale)/2;}
+ else{const view=cameraRect();fit.scale=Math.min(b.width/view.w,b.height/view.h);fit.x=(b.width-view.w*fit.scale)/2-view.x*fit.scale;fit.y=(b.height-view.h*fit.scale)/2-view.y*fit.scale;}
  ctx.translate(fit.x,fit.y);ctx.scale(exporting?1:fit.scale,exporting?1:fit.scale);ctx.save();ctx.beginPath();ctx.rect(0,0,state.w,state.h);ctx.clip();
  if(image)ctx.drawImage(image,0,0,state.w,state.h);else{ctx.fillStyle='#111e2b';ctx.fillRect(0,0,state.w,state.h);}const s=exporting?state:previewState(),a=s.arena;
  const radius=s.w*105.1/1206/2,primary=s.origins[0]?trace(s.origins[0],direction(s.angle),a,s.blocks,s.enemies,radius,s.reflections):[];
@@ -122,9 +137,10 @@ $('reflections').onchange=e=>{push();state.reflections=+e.target.value;state.sou
 for(const [id,key] of [['band','band'],['reverse','reverse'],['walls','walls']])$(id).onclick=()=>{push();state[key]=!state[key];refresh();draw();};
 $('color').onchange=e=>{push();state.lineColor=e.target.value;state.dark=e.target.value==='#111111';refresh();draw();};
 $('undo').onclick=async()=>{cancel();if(!history.length)return;state=history.pop();selected=-1;await restoreImage();refresh();draw();};
-$('clear').onclick=()=>{cancel();push();state.origins=[null,null];refresh();draw();};$('wall').onclick=()=>switchTool('wall');$('wallDone').onclick=()=>switchTool('origin');
-$('fitView').onclick=()=>{cancel();editing=!editing;refresh();requestAnimationFrame(draw);};
-$('done').onclick=()=>{cancel();editing=false;refresh();requestAnimationFrame(draw);};$('editToggle').onclick=()=>{editing=true;refresh();requestAnimationFrame(draw);};
+$('clear').onclick=()=>{cancel();push();state.origins=[null,null];refresh();draw();};$('wall').onclick=()=>switchTool('wall');$('wallDone').onclick=()=>{const saved=saveWallPreset();switchTool('origin');say(saved?'壁の基準を保存しました。次の同じ縦横比の画像にも適用します':'壁は設定しましたが、基準を端末に保存できませんでした');};
+ $('wallReset').onclick=()=>{try{localStorage.removeItem(WALL_PRESET_KEY);say('保存した壁の基準を解除しました。今の画像の壁はそのままです');}catch{say('基準を解除できませんでした');}};
+$('fitView').onclick=()=>{cancel();if(!editing)editing=true;else viewMode=viewMode==='board'?'all':'board';refresh();requestAnimationFrame(draw);};
+$('done').onclick=()=>{cancel();if(tool==='wall')saveWallPreset();editing=false;refresh();requestAnimationFrame(draw);};$('editToggle').onclick=()=>{editing=true;refresh();requestAnimationFrame(draw);};
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 $('save').onclick=()=>{cancel();download(new Blob([JSON.stringify({format:'monst-guide-web',version:1,state})],{type:'application/json'}),'monst-guide-board.json');say('画像と配置を保存しました。読込から復元できます');};$('load').onclick=()=>$('boardFile').click();
 function validState(s){
@@ -133,10 +149,10 @@ function validState(s){
 }
 function loadImage(src){return new Promise((resolve,reject)=>{let im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error('画像を読み込めませんでした'));im.src=src;});}
 async function restoreImage(){image=state.image?await loadImage(state.image):null;}
-$('boardFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>25*1024*1024)throw Error('保存ファイルは25MB以下にしてください');const data=JSON.parse(await file.text());if(data.format!=='monst-guide-web'||data.version!==1||!validState(data.state))throw Error('この盤面ファイルは読み込めません');let im=data.state.image?await loadImage(data.state.image):null;cancel();push();state={fingerOffset:true,lineColor:data.state.dark?'#111111':'#ffffff',...data.state};image=im;selected=-1;originIndex=0;refresh();draw();say('盤面を復元しました');}catch(err){say(err.message);}e.target.value='';};
-async function importImage(file){if(!file)return;let url;try{if(file.size>30*1024*1024)throw Error('画像は30MB以下を選んでください');url=URL.createObjectURL(file);const im=await loadImage(url);if(!im.naturalWidth||!im.naturalHeight)throw Error('画像のサイズを確認できません');const scale=Math.min(1,2400/Math.max(im.naturalWidth,im.naturalHeight)),off=document.createElement('canvas');off.width=Math.max(1,Math.round(im.naturalWidth*scale));off.height=Math.max(1,Math.round(im.naturalHeight*scale));off.getContext('2d').drawImage(im,0,0,off.width,off.height);const data=off.toDataURL('image/jpeg',.92),next=await loadImage(data);cancel();push();state={...state,w:off.width,h:off.height,image:data,arena:{x:off.width*.05,y:off.height*.125,w:off.width*.9,h:off.height*.6},blocks:[],enemies:[],origins:[null,null]};image=next;selected=-1;originIndex=0;switchTool('wall');say('壁の範囲を合わせてください。画像の読み込みは端末内で完了しました');}catch(err){say(err.message);}finally{if(url)URL.revokeObjectURL(url);}}
+$('boardFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>25*1024*1024)throw Error('保存ファイルは25MB以下にしてください');const data=JSON.parse(await file.text());if(data.format!=='monst-guide-web'||data.version!==1||!validState(data.state))throw Error('この盤面ファイルは読み込めません');let im=data.state.image?await loadImage(data.state.image):null;cancel();push();state={fingerOffset:true,lineColor:data.state.dark?'#111111':'#ffffff',...data.state};image=im;viewMode='board';selected=-1;originIndex=0;refresh();draw();say('盤面を復元しました');}catch(err){say(err.message);}e.target.value='';};
+async function importImage(file){if(!file)return;let url;try{if(file.size>30*1024*1024)throw Error('画像は30MB以下を選んでください');url=URL.createObjectURL(file);const im=await loadImage(url);if(!im.naturalWidth||!im.naturalHeight)throw Error('画像のサイズを確認できません');const scale=Math.min(1,2400/Math.max(im.naturalWidth,im.naturalHeight)),off=document.createElement('canvas');off.width=Math.max(1,Math.round(im.naturalWidth*scale));off.height=Math.max(1,Math.round(im.naturalHeight*scale));off.getContext('2d').drawImage(im,0,0,off.width,off.height);const data=off.toDataURL('image/jpeg',.92),next=await loadImage(data),preset=wallPresetFor(off.width,off.height);cancel();push();state={...state,w:off.width,h:off.height,image:data,arena:preset||{x:off.width*.05,y:off.height*.125,w:off.width*.9,h:off.height*.6},blocks:[],enemies:[],origins:[null,null]};image=next;viewMode='board';selected=-1;originIndex=0;switchTool(preset?'origin':'wall');say(preset?'保存した壁の基準を適用しました。画像の読み込みは端末内で完了しました':'壁の範囲を合わせて確定すると基準を記憶します。画像の読み込みは端末内で完了しました');}catch(err){say(err.message);}finally{if(url)URL.revokeObjectURL(url);}}
 for(const id of ['imageFile','emptyFile'])$(id).onchange=e=>{importImage(e.target.files[0]);e.target.value='';};
-$('demo').onclick=async()=>{const off=document.createElement('canvas');off.width=600;off.height=1000;const c=off.getContext('2d'),g=c.createLinearGradient(0,0,600,1000);g.addColorStop(0,'#193b47');g.addColorStop(1,'#101c33');c.fillStyle=g;c.fillRect(0,0,600,1000);c.strokeStyle='#ffffff09';for(let x=0;x<600;x+=30){c.beginPath();c.moveTo(x,0);c.lineTo(x,1000);c.stroke();}for(let y=0;y<1000;y+=30){c.beginPath();c.moveTo(0,y);c.lineTo(600,y);c.stroke();}c.fillStyle='#a9d5d1';c.font='16px sans-serif';c.fillText('SAMPLE BOARD',30,65);push();state={...state,w:600,h:1000,image:off.toDataURL(),arena:{x:30,y:130,w:540,h:650},blocks:[{x:210,y:330,w:180,h:80}],enemies:[{x:340,y:320,r:80}],origins:[{x:160,y:680},null]};await restoreImage();selected=-1;switchTool('angle');say('サンプルです。ブロックと敵を重ねて配置しています');};
+$('demo').onclick=async()=>{const off=document.createElement('canvas');off.width=600;off.height=1000;const c=off.getContext('2d'),g=c.createLinearGradient(0,0,600,1000);g.addColorStop(0,'#193b47');g.addColorStop(1,'#101c33');c.fillStyle=g;c.fillRect(0,0,600,1000);c.strokeStyle='#ffffff09';for(let x=0;x<600;x+=30){c.beginPath();c.moveTo(x,0);c.lineTo(x,1000);c.stroke();}for(let y=0;y<1000;y+=30){c.beginPath();c.moveTo(0,y);c.lineTo(600,y);c.stroke();}c.fillStyle='#a9d5d1';c.font='16px sans-serif';c.fillText('SAMPLE BOARD',30,65);push();state={...state,w:600,h:1000,image:off.toDataURL(),arena:{x:30,y:130,w:540,h:650},blocks:[{x:210,y:330,w:180,h:80}],enemies:[{x:340,y:320,r:80}],origins:[{x:160,y:680},null]};await restoreImage();viewMode='all';selected=-1;switchTool('angle');say('サンプルです。ブロックと敵を重ねて配置しています');};
 $('export').onclick=()=>{
  if(!image){say('先に画像を読み込んでください');return;}
  cancel();const a=state.arena,radius=state.w*105.1/1206/2;
